@@ -1,5 +1,24 @@
 import http from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import { createHelia } from "helia";
+import { ipns } from "@helia/ipns";
+import { pubsub as createIpnsPubsubRouter } from "@helia/ipns/routing";
+import { bitswap } from "@helia/block-brokers";
+import { gossipsub } from "@libp2p/gossipsub";
+import { identify } from "@libp2p/identify";
+import { fetch as libp2pFetch } from "@libp2p/fetch";
+import { MemoryBlockstore } from "blockstore-core";
+import { createDelegatedRoutingV1HttpApiClient } from "@helia/delegated-routing-v1-http-api-client";
+import {
+  createIPNSRecord,
+  marshalIPNSRecord,
+  multihashToIPNSRoutingKey,
+} from "ipns";
+import { generateKeyPair } from "@libp2p/crypto/keys";
+import { peerIdFromPrivateKey } from "@libp2p/peer-id";
+import { CID } from "multiformats/cid";
+import * as Digest from "multiformats/hashes/digest";
+import { sha256 } from "js-sha256";
 
 if (Promise.withResolvers == null) {
   // Polyfill for deps that require Promise.withResolvers on Node < 22.
@@ -14,36 +33,8 @@ if (Promise.withResolvers == null) {
   };
 }
 
-const { createHelia } = await import("helia");
-const { ipns } = await import("@helia/ipns");
-const { pubsub: createIpnsPubsubRouter } = await import("@helia/ipns/routing");
-const { bitswap } = await import("@helia/block-brokers");
-const { gossipsub } = await import("@libp2p/gossipsub");
-const { identify } = await import("@libp2p/identify");
-const { fetch: libp2pFetch } = await import("@libp2p/fetch");
-const { MemoryBlockstore } = await import("blockstore-core");
-const { createDelegatedRoutingV1HttpApiClient } = await import(
-  "@helia/delegated-routing-v1-http-api-client"
-);
-const { createIPNSRecord, marshalIPNSRecord, multihashToIPNSRoutingKey } =
-  await import("ipns");
-const { generateKeyPair } = await import("@libp2p/crypto/keys");
-const { peerIdFromPrivateKey } = await import("@libp2p/peer-id");
-const { CID } = await import("multiformats/cid");
-const Digest = await import("multiformats/hashes/digest");
-const { sha256 } = await import("js-sha256");
-
 const PROVIDER_TTL_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_ROUTER_PORT_MIN = 20000;
-const DEFAULT_ROUTER_PORT_MAX = 60000;
-
-function randomRouterPort() {
-  return (
-    Math.floor(
-      Math.random() * (DEFAULT_ROUTER_PORT_MAX - DEFAULT_ROUTER_PORT_MIN + 1)
-    ) + DEFAULT_ROUTER_PORT_MIN
-  );
-}
+const DEFAULT_ROUTER_PORT = 25000;
 
 function uint8ArrayEquals(a, b) {
   if (a.length !== b.length) return false;
@@ -155,6 +146,7 @@ function getDelegatedRoutingFields(routers) {
       yield* originalGetProviders(cid, options);
     };
 
+    // our plebbit delegated routers don't support those
     routingClient.getIPNS = undefined;
     routingClient.getPeers = undefined;
     routingClient.putIPNS = undefined;
@@ -191,7 +183,7 @@ async function createPlebbitLikeHelia({ listenAddrs, delegatedRouters }) {
 
 async function main() {
   const routerPort = Number.parseInt(
-    process.env.DELEGATED_ROUTER_PORT ?? `${randomRouterPort()}`,
+    process.env.DELEGATED_ROUTER_PORT ?? `${DEFAULT_ROUTER_PORT}`,
     10
   );
   const router = await createDelegatedRouterServer({ port: routerPort });
